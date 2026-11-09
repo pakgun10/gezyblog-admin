@@ -161,7 +161,7 @@ async function readPost(slug: string) {
   return { file, raw, fm, body, meta: parseMeta(fm) };
 }
 
-Bun.serve({
+Bun.serve({ hostname: "127.0.0.1",
   port: PORT,
   async fetch(req) {
     const url = new URL(req.url);
