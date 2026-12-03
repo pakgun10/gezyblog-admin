@@ -2,7 +2,8 @@
 // Bun + serve bawaan, tanpa database. Data = clone repo blog di disk.
 // Simpan = pratinjau diff dulu, lalu commit + push (bila remote ada).
 // Jalankan: BLOG_REPO=/opt/gezyblog/blog ADMIN_USER=admin ADMIN_PASS_HASH='...' bun run src/index.ts
-import { readdir, stat } from "node:fs/promises";
+import { chmod, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { page, esc } from "./templates";
 import {
@@ -17,7 +18,9 @@ const PUBLIC_URL = (process.env.BLOG_PUBLIC_URL || "https://pakgun.gezytech.web.
 const ALLOW_PUSH = process.env.ALLOW_PUSH !== "0";
 const SESSION_SECURE = process.env.SESSION_SECURE === "1";
 const ADMIN_USER = process.env.ADMIN_USER || "admin";
-const ADMIN_PASS_HASH = process.env.ADMIN_PASS_HASH || "";
+let ADMIN_PASS_HASH = process.env.ADMIN_PASS_HASH || "";
+const ADMIN_ENV_FILE = process.env.ADMIN_ENV_FILE || "/home/ubuntu/apps/gezyblog-admin.env";
+const STAGING_ROOT = join(tmpdir(), "gezyblog-admin-staging");
 
 const sessions = new Map<string, number>(); // token -> expiry ms
 const pending = new Map<string, PendingSave>();
@@ -31,7 +34,35 @@ interface PendingSave {
   // sudah berubah di GitHub sejak pratinjau (mis. ada push baru), simpan
   // dibatalkan supaya tidak menimpa perubahan itu diam-diam.
   oldContent: string;
+  stagedDir?: string;
+  stagedFiles?: string[];
+  stagedDraftId?: string;
 }
+
+function safeDraftId(value: unknown): string {
+  const id = String(value || "");
+  return /^[A-Za-z0-9_-]{16,80}$/.test(id) ? id : "";
+}
+function stagingDir(draftId: string, slug: string): string {
+  return join(STAGING_ROOT, draftId, slug);
+}
+async function cleanupStaging(draftId: string): Promise<void> {
+  if (safeDraftId(draftId)) await rm(join(STAGING_ROOT, draftId), { recursive: true, force: true });
+}
+async function cleanupOldStaging(): Promise<void> {
+  try {
+    const now = Date.now();
+    for (const id of await readdir(STAGING_ROOT)) {
+      if (!safeDraftId(id)) continue;
+      try {
+        const info = await stat(join(STAGING_ROOT, id));
+        if (now - info.mtimeMs > 24 * 60 * 60 * 1000) await cleanupStaging(id);
+      } catch { /* staging sementara boleh hilang */ }
+    }
+  } catch { /* folder staging belum ada */ }
+}
+void cleanupOldStaging();
+setInterval(() => { void cleanupOldStaging(); }, 60 * 60 * 1000);
 
 // Tarik versi terbaru dari GitHub sebelum membaca berkas untuk ditampilkan.
 // Sebelum perbaikan ini, halaman daftar/edit hanya membaca clone di disk,
@@ -114,6 +145,37 @@ function loginPage(err = ""): string {
   <p><button type="submit">Masuk</button></p>
   <p class="muted">Satu tulisan yang akan terus terkenang jauh lebih baik daripada seribu tulisan yang dilupakan.</p>
   </form></div>`);
+}
+
+function passwordPage(message = "", isError = false): string {
+  return page("Ganti Password", `<p><a href="/posts">← Daftar artikel</a></p>
+  <div class="card"><h2>Ganti Password Admin</h2>
+  ${message ? `<div class="${isError ? "err" : "ok"}">${esc(message)}</div>` : ""}
+  <form method="post" action="/api/password">
+  <label>Password saat ini</label><input type="password" name="current_password" required autocomplete="current-password">
+  <label>Password baru</label><input type="password" name="new_password" required minlength="12" autocomplete="new-password">
+  <label>Ulangi password baru</label><input type="password" name="confirm_password" required minlength="12" autocomplete="new-password">
+  <p class="muted">Gunakan minimal 12 karakter. Setelah berhasil, password baru langsung aktif.</p>
+  <p><button type="submit">Simpan Password Baru</button> <a class="btn secondary" href="/posts">Batal</a></p>
+  </form></div>`);
+}
+
+async function savePasswordHash(hash: string): Promise<void> {
+  const raw = await Bun.file(ADMIN_ENV_FILE).text();
+  const lines = raw.split("\n");
+  let found = false;
+  const updated = lines.map((line) => {
+    if (line.startsWith("ADMIN_PASS_HASH=")) {
+      found = true;
+      return `ADMIN_PASS_HASH=${hash}`;
+    }
+    return line;
+  });
+  if (!found) updated.push(`ADMIN_PASS_HASH=${hash}`);
+  const temp = `${ADMIN_ENV_FILE}.tmp-${process.pid}`;
+  await Bun.write(temp, updated.join("\n"));
+  await chmod(temp, 0o600);
+  await rename(temp, ADMIN_ENV_FILE);
 }
 
 function editPage(opts: {
@@ -219,8 +281,28 @@ Bun.serve({ hostname: "127.0.0.1",
         ${p.draft ? "" : `<a class="open" href="${PUBLIC_URL}/${esc(p.slug)}/" target="_blank" rel="noopener" title="Buka artikel" aria-label="Buka artikel: ${esc(p.title)}">↗</a>`}</div>`).join("");
       return html(200, page("Daftar Artikel", `${pullWarning(pull)}
         <form method="get" action="/posts"><input type="text" name="q" value="${esc(q)}" placeholder="Cari judul artikel…">
-        <p><button type="submit">Cari</button> <a class="btn" href="/posts/new">+ Artikel Baru</a> <a class="btn secondary" href="/about/edit">Edit Tentang Saya</a> <a class="btn secondary" href="/api/logout">Keluar</a></p></form>
+        <p><button type="submit">Cari</button> <a class="btn" href="/posts/new">+ Artikel Baru</a> <a class="btn secondary" href="/about/edit">Edit Tentang Saya</a> <a class="btn secondary" href="/settings/password">Ganti Password</a> <a class="btn secondary" href="/api/logout">Keluar</a></p></form>
         <p class="muted">${posts.length} artikel. Menyimpan di sini = commit + push ke GitHub, lalu Cloudflare membangun ulang.</p>${rows || "<p>Belum ada artikel yang cocok.</p>"}`));
+    }
+    if (path === "/settings/password") return html(200, passwordPage());
+    if (path === "/api/password" && req.method === "POST") {
+      const form = await req.formData();
+      const current = String(form.get("current_password") || "");
+      const next = String(form.get("new_password") || "");
+      const confirm = String(form.get("confirm_password") || "");
+      let currentOk = false;
+      try { currentOk = Boolean(ADMIN_PASS_HASH) && await Bun.password.verify(current, ADMIN_PASS_HASH); } catch { currentOk = false; }
+      if (!currentOk) return html(401, passwordPage("Password saat ini salah.", true));
+      if (next.length < 12) return html(400, passwordPage("Password baru minimal 12 karakter.", true));
+      if (next !== confirm) return html(400, passwordPage("Ulangi password baru tidak cocok.", true));
+      try {
+        const hash = await Bun.password.hash(next);
+        await savePasswordHash(hash);
+        ADMIN_PASS_HASH = hash;
+        return html(200, passwordPage("Password berhasil diganti."));
+      } catch {
+        return html(500, passwordPage("Password gagal disimpan. Periksa izin berkas konfigurasi.", true));
+      }
     }
     if (path === "/posts/new") {
       const meta = parseMeta(newFrontmatter({ title: "", date: nowWib(), draft: false, description: "", tags: [], categories: [] }));
@@ -249,7 +331,9 @@ Bun.serve({ hostname: "127.0.0.1",
       const [, slug, rawName] = mediaMatch;
       const name = decodeURIComponent(rawName);
       if (!isSafeFile(name)) return new Response("Not found", { status: 404 });
-      const f = Bun.file(join(REPO, "content", "posts", slug, name));
+      const draftId = safeDraftId(url.searchParams.get("draft"));
+      const staged = draftId ? Bun.file(join(stagingDir(draftId, slug), name)) : null;
+      const f = staged && await staged.exists() ? staged : Bun.file(join(REPO, "content", "posts", slug, name));
       if (!(await f.exists())) return new Response("Not found", { status: 404 });
       return new Response(f);
     }
@@ -258,6 +342,8 @@ Bun.serve({ hostname: "127.0.0.1",
     const featMatch = path.match(/^\/api\/posts\/([a-z0-9-]+)\/upload-featured$/);
     if (featMatch && req.method === "POST") {
       const slug = featMatch[1];
+      const draftId = safeDraftId(url.searchParams.get("draft"));
+      if (!draftId) return json({ error: "Sesi editor tidak valid. Muat ulang halaman edit." }, 400);
       const form = await req.formData();
       const file = form.get("file");
       if (!(file instanceof File)) return json({ error: "Tidak ada berkas" }, 400);
@@ -265,8 +351,8 @@ Bun.serve({ hostname: "127.0.0.1",
       if (file.size > 5 * 1024 * 1024) return json({ error: "Gambar maksimal 5 MB" }, 400);
       const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
       const name = `featured-image.${ext}`;
-      const dir = join(REPO, "content", "posts", slug);
-      await import("node:fs/promises").then((m) => m.mkdir(dir, { recursive: true }));
+      const dir = stagingDir(draftId, slug);
+      await mkdir(dir, { recursive: true });
       await Bun.write(join(dir, name), await file.arrayBuffer());
       return json({ filename: name });
     }
@@ -275,6 +361,8 @@ Bun.serve({ hostname: "127.0.0.1",
     const upMatch = path.match(/^\/api\/posts\/([a-z0-9-]+)\/upload-inline$/);
     if (upMatch && req.method === "POST") {
       const slug = upMatch[1];
+      const draftId = safeDraftId(url.searchParams.get("draft"));
+      if (!draftId) return json({ error: "Sesi editor tidak valid. Muat ulang halaman edit." }, 400);
       const form = await req.formData();
       const file = form.get("file");
       if (!(file instanceof File)) return json({ error: "Tidak ada berkas" }, 400);
@@ -282,7 +370,8 @@ Bun.serve({ hostname: "127.0.0.1",
       if (file.size > 5 * 1024 * 1024) return json({ error: "Gambar maksimal 5 MB" }, 400);
       const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
       const name = `img-${Date.now()}.${ext}`;
-      const dir = join(REPO, "content", "posts", slug);
+      const dir = stagingDir(draftId, slug);
+      await mkdir(dir, { recursive: true });
       await Bun.write(join(dir, name), await file.arrayBuffer());
       return json({ filename: name });
     }
@@ -312,6 +401,7 @@ Bun.serve({ hostname: "127.0.0.1",
       }
       const finalSlug = isNew ? slugify(String(data.slug || data.title || "")) : slug;
       if (!isSafeSlug(finalSlug)) return json({ error: "Slug tidak valid" }, 400);
+      const draftId = safeDraftId(data.draftId);
       file = join(REPO, "content", "posts", finalSlug, "index.md");
       const tags: string[] = Array.isArray(data.tags) ? data.tags : [];
       const categories: string[] = Array.isArray(data.categories) ? data.categories : [];
@@ -332,8 +422,13 @@ Bun.serve({ hostname: "127.0.0.1",
       }
       const diff = await unifiedDiff(oldContent, content);
       const token = crypto.randomUUID();
-      pending.set(token, { slug: finalSlug, isNew, isAbout: false, content, file, liveUrl: `${PUBLIC_URL}/${finalSlug}/`, oldContent });
-      setTimeout(() => pending.delete(token), 10 * 60 * 1000);
+const stagedDir = draftId ? stagingDir(draftId, finalSlug) : "";
+      let stagedFiles: string[] = [];
+      if (stagedDir) {
+        try { stagedFiles = (await readdir(stagedDir)).filter(isSafeFile); } catch { /* tidak ada upload */ }
+      }
+      pending.set(token, { slug: finalSlug, isNew, isAbout: false, content, file, liveUrl: `${PUBLIC_URL}/${finalSlug}/`, oldContent, stagedDir: stagedDir || undefined, stagedFiles, stagedDraftId: draftId || undefined });
+      setTimeout(() => { pending.delete(token); if (draftId) void cleanupStaging(draftId); }, 10 * 60 * 1000);
       return json({ token, diff, note: isNew ? `Artikel baru: ${finalSlug}` : `Mengubah: ${finalSlug}` });
     }
     // Rute "new" HARUS dicek dulu: regex slug di bawah juga cocok dengan kata "new".
@@ -379,6 +474,14 @@ Bun.serve({ hostname: "127.0.0.1",
       }
       const dir = join(p.file, "..");
       await import("node:fs/promises").then((m) => m.mkdir(dir, { recursive: true }));
+      if (p.stagedDir && p.stagedFiles?.length) {
+        for (const name of p.stagedFiles) {
+          if (!isSafeFile(name)) continue;
+          const staged = Bun.file(join(p.stagedDir, name));
+          if (!(await staged.exists())) return json({ error: "Upload sementara tidak ditemukan. Unggah ulang gambar lalu buat pratinjau lagi." }, 409);
+          await Bun.write(join(dir, name), await staged.arrayBuffer());
+        }
+      }
       await Bun.write(p.file, p.content);
       // Tambah SELURUH folder artikel, bukan hanya index.md, supaya gambar
       // sebaris / sampul yang baru diunggah ikut ter-commit dan ter-push.
@@ -399,6 +502,7 @@ Bun.serve({ hostname: "127.0.0.1",
           pushMsg = push.ok ? "Push ke GitHub berhasil; Cloudflare akan membangun ulang." : `Commit tersimpan lokal, TAPI push gagal: ${push.out.slice(0, 300)}`;
         }
       }
+      if (p.stagedDraftId) await cleanupStaging(p.stagedDraftId);
       return json({ commit: commitHash || "tidak ada perubahan", push: pushMsg, liveUrl: p.liveUrl });
     }
     if (path === "/api/about/confirm" && req.method === "POST") return handleConfirm(req);

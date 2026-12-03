@@ -23,16 +23,17 @@ declare global { interface Window { __EDITOR_MD__?: string; __SLUG__?: string; }
 const root = document.getElementById("crepe-root");
 const slug = (document.getElementById("slug") as HTMLInputElement | null)?.value
   || window.__SLUG__ || "";
+const draftId = crypto.randomUUID();
 let crepe: Crepe | null = null;
 
 function proxyUrl(url: string): string {
   if (!url || url.startsWith("http://") || url.startsWith("https://") || url.startsWith("/") || url.startsWith("data:")) return url;
-  return `/media/posts/${encodeURIComponent(slug)}/${url.split("/").map(encodeURIComponent).join("/")}`;
+  return `/media/posts/${encodeURIComponent(slug)}/${url.split("/").map(encodeURIComponent).join("/")}?draft=${encodeURIComponent(draftId)}`;
 }
 async function uploadInline(file: File): Promise<string> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`/api/posts/${encodeURIComponent(slug)}/upload-inline`, { method: "POST", body: fd, credentials: "same-origin" });
+  const res = await fetch(`/api/posts/${encodeURIComponent(slug)}/upload-inline?draft=${encodeURIComponent(draftId)}`, { method: "POST", body: fd, credentials: "same-origin" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Gagal mengunggah gambar");
   return data.filename as string; // nama berkas saja, supaya Markdown tetap relatif untuk Hugo
@@ -72,6 +73,7 @@ function collect(): Record<string, unknown> {
     featuredImage: get("featuredImage"),
     body: crepe ? crepe.getMarkdown() : "",
     protectedItems: (window as unknown as { __PROTECTED__?: unknown }).__PROTECTED__ || [],
+    draftId,
     isAbout: (document.getElementById("isAbout") as HTMLInputElement | null)?.value === "1",
   };
 }
@@ -126,7 +128,7 @@ if (featInput) {
     const s = slugElValue();
     if (!s) { if (status) status.innerHTML = `<div class="err">Isi slug dulu sebelum mengunggah sampul.</div>`; return; }
     const fd = new FormData(); fd.append("file", file);
-    const res = await fetch(`/api/posts/${encodeURIComponent(s)}/upload-featured`, { method: "POST", body: fd, credentials: "same-origin" });
+    const res = await fetch(`/api/posts/${encodeURIComponent(s)}/upload-featured?draft=${encodeURIComponent(draftId)}`, { method: "POST", body: fd, credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { if (status) status.innerHTML = `<div class="err">${data.error || "Gagal mengunggah sampul"}</div>`; return; }
     const fi = document.getElementById("featuredImage") as HTMLInputElement | null; if (fi) fi.value = data.filename;
