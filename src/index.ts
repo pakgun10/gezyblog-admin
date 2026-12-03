@@ -216,7 +216,7 @@ Bun.serve({
         ${p.featured ? `<img src="/media/posts/${esc(p.slug)}/${esc(p.featured)}" alt="" loading="lazy">` : ""}
         <div><b><a href="/posts/${esc(p.slug)}/edit">${esc(p.title)}</a></b>
         <div class="muted">${esc(p.slug)} · ${esc(p.date.slice(0, 10))} ${p.draft ? "· DRAF" : ""}</div></div>
-        ${p.draft ? "" : `<a class="open" href="${PUBLIC_URL}/posts/${esc(p.slug)}/" target="_blank" rel="noopener" title="Buka artikel" aria-label="Buka artikel: ${esc(p.title)}">↗</a>`}</div>`).join("");
+        ${p.draft ? "" : `<a class="open" href="${PUBLIC_URL}/${esc(p.slug)}/" target="_blank" rel="noopener" title="Buka artikel" aria-label="Buka artikel: ${esc(p.title)}">↗</a>`}</div>`).join("");
       return html(200, page("Daftar Artikel", `${pullWarning(pull)}
         <form method="get" action="/posts"><input type="text" name="q" value="${esc(q)}" placeholder="Cari judul artikel…">
         <p><button type="submit">Cari</button> <a class="btn" href="/posts/new">+ Artikel Baru</a> <a class="btn secondary" href="/about/edit">Edit Tentang Saya</a> <a class="btn secondary" href="/api/logout">Keluar</a></p></form>
@@ -332,7 +332,7 @@ Bun.serve({
       }
       const diff = await unifiedDiff(oldContent, content);
       const token = crypto.randomUUID();
-      pending.set(token, { slug: finalSlug, isNew, isAbout: false, content, file, liveUrl: `${PUBLIC_URL}/posts/${finalSlug}/`, oldContent });
+      pending.set(token, { slug: finalSlug, isNew, isAbout: false, content, file, liveUrl: `${PUBLIC_URL}/${finalSlug}/`, oldContent });
       setTimeout(() => pending.delete(token), 10 * 60 * 1000);
       return json({ token, diff, note: isNew ? `Artikel baru: ${finalSlug}` : `Mengubah: ${finalSlug}` });
     }
