@@ -13,7 +13,7 @@ button,.btn{display:inline-block;background:#4338ca;color:#fff;border:0;border-r
 button.secondary,.btn.secondary{background:#e5e7eb;color:#111827} button:disabled{opacity:.5}
 .muted{color:#6b7280;font-size:14px} .err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:12px;border-radius:10px}
 .ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:12px;border-radius:10px}
-.post{display:flex;gap:12px;align-items:flex-start} .post img{width:64px;height:64px;object-fit:cover;border-radius:8px}
+.post{display:flex;gap:12px;align-items:flex-start} .post img{width:64px;height:64px;object-fit:cover;border-radius:8px} .post .open{margin-left:auto;flex:none;align-self:center;font-size:22px;line-height:1;padding:8px;text-decoration:none}
 pre.diff{white-space:pre-wrap;word-break:break-word;background:#111827;color:#e5e7eb;padding:12px;border-radius:10px;font-size:13px;max-height:60vh;overflow:auto}
 .sticky{position:sticky;bottom:0;background:#fff;border-top:1px solid #e5e7eb;padding:12px 0;display:flex;gap:8px;flex-wrap:wrap}
 .milkdown{border:1px solid #d1d5db;border-radius:10px;overflow:hidden} .milkdown .editor{padding:8px}

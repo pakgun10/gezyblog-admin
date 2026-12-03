@@ -215,7 +215,8 @@ Bun.serve({
       const rows = posts.map((p) => `<div class="card post">
         ${p.featured ? `<img src="/media/posts/${esc(p.slug)}/${esc(p.featured)}" alt="" loading="lazy">` : ""}
         <div><b><a href="/posts/${esc(p.slug)}/edit">${esc(p.title)}</a></b>
-        <div class="muted">${esc(p.slug)} · ${esc(p.date.slice(0, 10))} ${p.draft ? "· DRAF" : ""}</div></div></div>`).join("");
+        <div class="muted">${esc(p.slug)} · ${esc(p.date.slice(0, 10))} ${p.draft ? "· DRAF" : ""}</div></div>
+        ${p.draft ? "" : `<a class="open" href="${PUBLIC_URL}/posts/${esc(p.slug)}/" target="_blank" rel="noopener" title="Buka artikel" aria-label="Buka artikel: ${esc(p.title)}">↗</a>`}</div>`).join("");
       return html(200, page("Daftar Artikel", `${pullWarning(pull)}
         <form method="get" action="/posts"><input type="text" name="q" value="${esc(q)}" placeholder="Cari judul artikel…">
         <p><button type="submit">Cari</button> <a class="btn" href="/posts/new">+ Artikel Baru</a> <a class="btn secondary" href="/about/edit">Edit Tentang Saya</a> <a class="btn secondary" href="/api/logout">Keluar</a></p></form>
